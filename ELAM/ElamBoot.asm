@@ -56,6 +56,80 @@ ends
 
 
 entry DriverEntry
+
+.proc BOOT_ELAM_INFORMATION_FUNCTION.IoControlHandler(.DeviceObject, .Irp)
+    $call  pax = [IoGetCurrentIrpStackLocation]([.Irp])
+    MOV    ecx, [pax + IO_STACK_LOCATION.Parameters + DEVICE_IO_CONTROL.IoControlCode]
+    CMP    ecx, IOCTL_AV_COMMAND
+    JE     .IOCTL_DISPATCH_CMD
+    CMP    ecx, IOCTL_AV_QUERY_STATS
+    JE     .IOCTL_DISPATCH_STATS
+    CMP    ecx, IOCTL_AV_ADD_HASH
+    JE     .IOCTL_DISPATCH_ADDHASH
+    JMP    .IOCTL_DISPATCH_INVALID
+.IOCTL_DISPATCH_CMD:
+    kdprint "ioctl command hit"
+    MOV    pcx, [.Irp]
+    XOR    eax, eax
+    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
+    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 4
+    JMP    .IOCTL_COMPLETE
+.IOCTL_DISPATCH_STATS:
+    kdprint "ioctl query stats hit"
+    MOV    pcx, [.Irp]
+    MOV    pdx, [pcx + IRP.UserBuffer]
+    MOV    pax, [GoodCount]
+    MOV    [pdx + 00H], pax
+    MOV    pax, [BadCount]
+    MOV    [pdx + 08H], pax
+    MOV    pax, [UnknownCount]
+    MOV    [pdx + 10H], pax
+    MOV    eax, [ActiveHashCount]
+    MOV    [pdx + 18H], eax
+    MOV    pcx, [.Irp]
+    XOR    eax, eax
+    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
+    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 28
+    JMP    .IOCTL_COMPLETE
+.IOCTL_DISPATCH_ADDHASH:
+    kdprint "ioctl add hash hit"
+    MOV    eax, [ActiveHashCount]
+    CMP    eax, MAX_BLACKLIST
+    JGE    .IOCTL_ADDHASH_OVERFLOW
+    MOV    pcx, [.Irp]
+    MOV    psi, [pcx + IRP.UserBuffer]
+    MOV    eax, [ActiveHashCount]
+    IMUL   eax, HASH_SIZE
+    LEA    pdi, [BlacklistTable]
+    ADD    pdi, rax
+    MOV    ecx, HASH_SIZE
+    REP    MOVSB
+    INC    DWORD [ActiveHashCount]
+    kdprint "hash stored total items: %d", [ActiveHashCount]
+    MOV    pcx, [.Irp]
+    XOR    eax, eax
+    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
+    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
+    JMP    .IOCTL_COMPLETE
+.IOCTL_ADDHASH_OVERFLOW:
+    kdprint "hash table full"
+    MOV    pcx, [.Irp]
+    MOV    eax, STATUS_INSUFFICIENT_RESOURCES
+    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
+    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
+    JMP    .IOCTL_COMPLETE
+.IOCTL_DISPATCH_INVALID:
+    kdprint "unknown ioctl code: 0x%X", ecx
+    MOV    pcx, [.Irp]
+    MOV    eax, STATUS_NOT_SUPPORTED
+    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
+    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
+.IOCTL_COMPLETE:
+    $call  [IoCompleteRequest]([.Irp], IO_NO_INCREMENT)
+    XOR    eax, eax
+    $return
+.endp
+
 .proc DriverUnload(.DriverObject)
     kdprint "unload called..."
     MOV    pax, [ElamCallbackHandle]
@@ -322,77 +396,5 @@ entry DriverEntry
     $return
 .endp
 
-.proc BOOT_ELAM_INFORMATION_FUNCTION.IoControlHandler(.DeviceObject, .Irp)
-    $call  pax = [IoGetCurrentIrpStackLocation]([.Irp])
-    MOV    ecx, [pax + IO_STACK_LOCATION.Parameters + DEVICE_IO_CONTROL.IoControlCode]
-    CMP    ecx, IOCTL_AV_COMMAND
-    JE     .IOCTL_DISPATCH_CMD
-    CMP    ecx, IOCTL_AV_QUERY_STATS
-    JE     .IOCTL_DISPATCH_STATS
-    CMP    ecx, IOCTL_AV_ADD_HASH
-    JE     .IOCTL_DISPATCH_ADDHASH
-    JMP    .IOCTL_DISPATCH_INVALID
-.IOCTL_DISPATCH_CMD:
-    kdprint "ioctl command hit"
-    MOV    pcx, [.Irp]
-    XOR    eax, eax
-    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
-    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 4
-    JMP    .IOCTL_COMPLETE
-.IOCTL_DISPATCH_STATS:
-    kdprint "ioctl query stats hit"
-    MOV    pcx, [.Irp]
-    MOV    pdx, [pcx + IRP.UserBuffer]
-    MOV    pax, [GoodCount]
-    MOV    [pdx + 00H], pax
-    MOV    pax, [BadCount]
-    MOV    [pdx + 08H], pax
-    MOV    pax, [UnknownCount]
-    MOV    [pdx + 10H], pax
-    MOV    eax, [ActiveHashCount]
-    MOV    [pdx + 18H], eax
-    MOV    pcx, [.Irp]
-    XOR    eax, eax
-    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
-    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 28
-    JMP    .IOCTL_COMPLETE
-.IOCTL_DISPATCH_ADDHASH:
-    kdprint "ioctl add hash hit"
-    MOV    eax, [ActiveHashCount]
-    CMP    eax, MAX_BLACKLIST
-    JGE    .IOCTL_ADDHASH_OVERFLOW
-    MOV    pcx, [.Irp]
-    MOV    psi, [pcx + IRP.UserBuffer]
-    MOV    eax, [ActiveHashCount]
-    IMUL   eax, HASH_SIZE
-    LEA    pdi, [BlacklistTable]
-    ADD    pdi, rax
-    MOV    ecx, HASH_SIZE
-    REP    MOVSB
-    INC    DWORD [ActiveHashCount]
-    kdprint "hash stored total items: %d", [ActiveHashCount]
-    MOV    pcx, [.Irp]
-    XOR    eax, eax
-    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
-    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
-    JMP    .IOCTL_COMPLETE
-.IOCTL_ADDHASH_OVERFLOW:
-    kdprint "hash table full"
-    MOV    pcx, [.Irp]
-    MOV    eax, STATUS_INSUFFICIENT_RESOURCES
-    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
-    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
-    JMP    .IOCTL_COMPLETE
-.IOCTL_DISPATCH_INVALID:
-    kdprint "unknown ioctl code: 0x%X", ecx
-    MOV    pcx, [.Irp]
-    MOV    eax, STATUS_NOT_SUPPORTED
-    MOV    [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Status], eax
-    MOV    QWORD [pcx + IRP.IoStatus + IO_STATUS_BLOCK.Information], 0
-.IOCTL_COMPLETE:
-    $call  [IoCompleteRequest]([.Irp], IO_NO_INCREMENT)
-    XOR    eax, eax
-    $return
-.endp
 
 include 'data.inc'
